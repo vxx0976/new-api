@@ -25,6 +25,7 @@ import { PerformanceSection } from '../maintenance/performance-section'
 import { UpdateCheckerSection } from '../maintenance/update-checker-section'
 import type { OperationsSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
+import { AgentSettingsSection } from './agent-settings-section'
 
 const OPERATIONS_SECTIONS = [
   {
@@ -123,6 +124,23 @@ const OPERATIONS_SECTIONS = [
             settings['performance_setting.monitor_memory_threshold'] ?? 90,
           'performance_setting.monitor_disk_threshold':
             settings['performance_setting.monitor_disk_threshold'] ?? 95,
+        }}
+      />
+    ),
+  },
+  {
+    id: 'agent',
+    titleKey: 'Agent Program',
+    build: (settings: OperationsSettings) => (
+      <AgentSettingsSection
+        defaultValues={{
+          'agent_setting.enabled': settings['agent_setting.enabled'] ?? false,
+          'agent_setting.cost_raise_delay_hours':
+            settings['agent_setting.cost_raise_delay_hours'] ?? 72,
+          'agent_setting.earnings_window_hours':
+            settings['agent_setting.earnings_window_hours'] ?? 1,
+          'agent_setting.min_withdraw_quota':
+            settings['agent_setting.min_withdraw_quota'] ?? 0,
         }}
       />
     ),

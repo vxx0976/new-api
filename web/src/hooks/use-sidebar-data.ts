@@ -32,6 +32,7 @@ import {
   Radio,
   ServerCog,
   Settings,
+  Share2,
   ShieldCheck,
   Ticket,
   User,
@@ -159,6 +160,11 @@ export function useSidebarData(): SidebarData {
             title: t('Users'),
             url: '/users',
             icon: Users,
+          },
+          {
+            title: t('Agents'),
+            url: '/agents',
+            icon: Share2,
           },
           {
             title: t('Redemption Codes'),
