@@ -187,6 +187,56 @@ func GetAgentOwnerUsernames(ownerUserIds []int) (map[int]string, error) {
 	return result, nil
 }
 
+// AgentListFilter 管理端代理列表的筛选条件。零值表示不筛选。
+type AgentListFilter struct {
+	Keyword       string // 匹配代理名称或拥有者用户名
+	Status        int
+	Type          string
+	ParentAgentId int
+}
+
+// ListAgentsPaged 管理端分页列出全部代理，返回当页数据与总数。
+//
+// 关键词命中用户名时先查 users 再按 id 过滤，而不是 JOIN：agent 与 users
+// 都在主库，两次查询在三套数据库上语义一致，也避免 JOIN 时列名歧义。
+func ListAgentsPaged(filter AgentListFilter, offset, limit int) ([]*Agent, int64, error) {
+	query := DB.Model(&Agent{})
+	if filter.Status > 0 {
+		query = query.Where("status = ?", filter.Status)
+	}
+	if filter.Type != "" {
+		query = query.Where("type = ?", filter.Type)
+	}
+	if filter.ParentAgentId > 0 {
+		query = query.Where("parent_agent_id = ?", filter.ParentAgentId)
+	}
+	if filter.Keyword != "" {
+		// 转义 LIKE 通配符，避免用户输入的 % / _ 变成模式匹配。
+		escaped := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(filter.Keyword)
+		pattern := "%" + escaped + "%"
+		var matchedOwnerIds []int
+		if err := DB.Model(&User{}).
+			Where("username LIKE ? ESCAPE '!'", pattern).
+			Pluck("id", &matchedOwnerIds).Error; err != nil {
+			return nil, 0, err
+		}
+		if len(matchedOwnerIds) > 0 {
+			query = query.Where("name LIKE ? ESCAPE '!' OR owner_user_id IN ?", pattern, matchedOwnerIds)
+		} else {
+			query = query.Where("name LIKE ? ESCAPE '!'", pattern)
+		}
+	}
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	agents := make([]*Agent, 0)
+	if err := query.Order("id DESC").Offset(offset).Limit(limit).Find(&agents).Error; err != nil {
+		return nil, 0, err
+	}
+	return agents, total, nil
+}
+
 // ListDirectChildAgents 取直接下级。代理侧接口只能用这个。
 func ListDirectChildAgents(parentAgentId int) ([]*Agent, error) {
 	var agents []*Agent

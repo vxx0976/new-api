@@ -1,9 +1,15 @@
 package controller
 
 import (
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 )
 
@@ -212,4 +218,120 @@ func PromoteAgentChildren(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, gin.H{"promoted": promoted})
+}
+
+// agentAdminView 管理端看代理：全量字段。
+//
+// 与 agentChildView 的差异是刻意的：逐级批发模型下上级看不到下级售价，
+// 但平台是最终定价方，需要看到进货价与售价才能判断价差是否合理。
+type agentAdminView struct {
+	Id                  int     `json:"id"`
+	OwnerUserId         int     `json:"owner_user_id"`
+	OwnerUsername       string  `json:"owner_username"`
+	ParentAgentId       int     `json:"parent_agent_id"`
+	Name                string  `json:"name"`
+	Type                string  `json:"type"`
+	Level               int     `json:"level"`
+	Status              int     `json:"status"`
+	EarningQuota        int     `json:"earning_quota"`
+	HistoryEarningQuota int     `json:"history_earning_quota"`
+	WithdrawnQuota      int     `json:"withdrawn_quota"`
+	RebateRatePercent   float64 `json:"rebate_rate_percent"`
+	CreatedAt           int64   `json:"created_at"`
+}
+
+// GetAdminAgentList 管理员分页查看全部代理。
+func GetAdminAgentList(c *gin.Context) {
+	offset, limit := pageParams(c)
+	status, _ := strconv.Atoi(c.DefaultQuery("status", "0"))
+	agents, total, err := model.ListAgentsPaged(model.AgentListFilter{
+		Keyword: c.Query("keyword"),
+		Status:  status,
+		Type:    c.Query("type"),
+	}, offset, limit)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	ownerIds := make([]int, 0, len(agents))
+	for _, agent := range agents {
+		ownerIds = append(ownerIds, agent.OwnerUserId)
+	}
+	usernames, err := model.GetAgentOwnerUsernames(ownerIds)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	views := make([]agentAdminView, 0, len(agents))
+	for _, agent := range agents {
+		views = append(views, agentAdminView{
+			Id:                  agent.Id,
+			OwnerUserId:         agent.OwnerUserId,
+			OwnerUsername:       usernames[agent.OwnerUserId],
+			ParentAgentId:       agent.ParentAgentId,
+			Name:                agent.Name,
+			Type:                agent.Type,
+			Level:               agent.Level,
+			Status:              agent.Status,
+			EarningQuota:        agent.EarningQuota,
+			HistoryEarningQuota: agent.HistoryEarningQuota,
+			WithdrawnQuota:      agent.WithdrawnQuota,
+			RebateRatePercent:   agent.RebateRatePercent,
+			CreatedAt:           agent.CreatedAt,
+		})
+	}
+	common.ApiSuccess(c, gin.H{"items": views, "total": total})
+}
+
+// GetAdminAgentPricing 管理员查看某个代理的进货价与售价。
+//
+// 同时返回可用分组全集：定价表单需要在下拉里给出全部可选分组，
+// 只返回已配置的行会让管理员无法给新分组定价。
+func GetAdminAgentPricing(c *gin.Context) {
+	agentId, err := strconv.Atoi(c.Query("agent_id"))
+	if err != nil || agentId <= 0 {
+		common.ApiErrorMsg(c, "请求参数不合法")
+		return
+	}
+	agent, err := model.GetAgentById(agentId)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	costs, err := model.GetAgentGroupCosts(agent.Id)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	sells, err := model.GetAgentGroupSells(agent.Id)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	rows := make([]agentPricingRow, 0, len(costs))
+	seen := make(map[string]bool, len(costs))
+	for group, cost := range costs {
+		seen[group] = true
+		row := agentPricingRow{
+			Group: group, CostRate: cost.CostRate,
+			PendingCostRate: cost.PendingRate, PendingEffectiveAt: cost.PendingEffectiveAt,
+		}
+		if sell, ok := sells[group]; ok {
+			row.SellRate = sell.SellRate
+		}
+		rows = append(rows, row)
+	}
+	for group, sell := range sells {
+		if seen[group] {
+			continue
+		}
+		effective, _ := service.EffectiveCostRate(agent, group)
+		rows = append(rows, agentPricingRow{Group: group, CostRate: effective, SellRate: sell.SellRate})
+	}
+	slices.SortFunc(rows, func(a, b agentPricingRow) int { return strings.Compare(a.Group, b.Group) })
+	common.ApiSuccess(c, gin.H{
+		"agent_id": agent.Id,
+		"groups":   slices.Sorted(maps.Keys(ratio_setting.GetGroupRatioCopy())),
+		"rows":     rows,
+	})
 }

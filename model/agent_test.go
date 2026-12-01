@@ -3,6 +3,7 @@ package model
 import (
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -182,4 +183,77 @@ func TestGetVerifiedAgentDomainIgnoresUnverified(t *testing.T) {
 	got, err := GetVerifiedAgentDomain("live.example.com")
 	require.NoError(t, err)
 	assert.Equal(t, root.Id, got.AgentId)
+}
+
+func TestListAgentsPagedFiltersAndTotal(t *testing.T) {
+	cleanupAgentTables(t)
+	root, mid, leaf := seedAgentChain(t)
+
+	// 关键词要能命中拥有者用户名，先落库三个用户。
+	for _, u := range []User{
+		{Id: 9001, Username: "alpha-owner", Password: "p", AffCode: "aff-alpha", Status: common.UserStatusEnabled},
+		{Id: 9002, Username: "beta-owner", Password: "p", AffCode: "aff-beta", Status: common.UserStatusEnabled},
+		{Id: 9003, Username: "gamma-owner", Password: "p", AffCode: "aff-gamma", Status: common.UserStatusEnabled},
+	} {
+		require.NoError(t, DB.Create(&u).Error)
+	}
+	require.NoError(t, DB.Model(&Agent{}).Where("id = ?", leaf.Id).Update("status", AgentStatusFrozen).Error)
+
+	cases := []struct {
+		name      string
+		filter    AgentListFilter
+		wantIds   []int
+		wantTotal int64
+	}{
+		{
+			name:      "无筛选返回全部并按 id 倒序",
+			filter:    AgentListFilter{},
+			wantIds:   []int{leaf.Id, mid.Id, root.Id},
+			wantTotal: 3,
+		},
+		{
+			name:      "关键词命中代理名称",
+			filter:    AgentListFilter{Keyword: "mid"},
+			wantIds:   []int{mid.Id},
+			wantTotal: 1,
+		},
+		{
+			name:      "关键词命中拥有者用户名",
+			filter:    AgentListFilter{Keyword: "gamma"},
+			wantIds:   []int{leaf.Id},
+			wantTotal: 1,
+		},
+		{
+			name:      "按状态筛选",
+			filter:    AgentListFilter{Status: AgentStatusFrozen},
+			wantIds:   []int{leaf.Id},
+			wantTotal: 1,
+		},
+		{
+			name:      "LIKE 通配符被转义而不是当成模式",
+			filter:    AgentListFilter{Keyword: "%"},
+			wantIds:   []int{},
+			wantTotal: 0,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			agents, total, err := ListAgentsPaged(tc.filter, 0, 20)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantTotal, total)
+			gotIds := make([]int, 0, len(agents))
+			for _, agent := range agents {
+				gotIds = append(gotIds, agent.Id)
+			}
+			assert.Equal(t, tc.wantIds, gotIds)
+		})
+	}
+
+	t.Run("分页返回当页但 total 仍是全量", func(t *testing.T) {
+		agents, total, err := ListAgentsPaged(AgentListFilter{}, 0, 2)
+		require.NoError(t, err)
+		assert.Len(t, agents, 2)
+		assert.Equal(t, int64(3), total)
+	})
 }

@@ -191,6 +191,8 @@ func SetApiRouter(router *gin.Engine) {
 		agentAdminRoute := apiRouter.Group("/agent/admin")
 		agentAdminRoute.Use(middleware.AdminAuth())
 		{
+			agentAdminRoute.GET("/list", controller.GetAdminAgentList)
+			agentAdminRoute.GET("/pricing", controller.GetAdminAgentPricing)
 			agentAdminRoute.POST("/", middleware.CriticalRateLimit(), controller.CreatePlatformAgent)
 			agentAdminRoute.PUT("/pricing/cost", middleware.CriticalRateLimit(), controller.SetPlatformAgentCostRate)
 			agentAdminRoute.POST("/freeze", middleware.CriticalRateLimit(), controller.FreezeAgent)

@@ -1,9 +1,12 @@
 package middleware
 
 import (
+	"errors"
 	"net"
 	"strings"
 	"sync"
+
+	"gorm.io/gorm"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -65,8 +68,19 @@ func resolveAgentIdByHost(host string) int {
 		return entry.agentId
 	}
 
+	// 数据库未就绪时直接放行：此时按主站计价，与域名未命中白标等价，
+	// 不应该因为查不到归属就阻断整个 API 入口。
+	if model.DB == nil {
+		return 0
+	}
+	row, err := model.GetVerifiedAgentDomain(host)
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		// 连接抖动之类的查询失败不写缓存，否则一次失败会把该域名当成
+		// 非白标域名缓存一整个 TTL，期间品牌与归属全部丢失。
+		return 0
+	}
 	agentId := 0
-	if row, err := model.GetVerifiedAgentDomain(host); err == nil && row != nil {
+	if row != nil {
 		agentId = row.AgentId
 	}
 	agentDomainCacheMu.Lock()
